@@ -1,0 +1,303 @@
+from pathlib import Path
+
+html = r'''<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WORLD LIFE 3D — Butun dunyo</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#8fc8e8;font-family:Arial,sans-serif}
+canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none;color:white;text-shadow:0 2px 5px #17212b}
+#brand{position:absolute;top:16px;left:18px;font-size:18px;font-weight:800;letter-spacing:1px}
+#stats{position:absolute;top:16px;right:18px;text-align:right;font-size:13px;line-height:1.7;background:#07182788;padding:10px 14px;border:1px solid #ffffff44;border-radius:12px}
+#help{position:absolute;left:18px;bottom:18px;background:#071827aa;padding:12px 14px;border-radius:12px;font-size:13px;line-height:1.8;max-width:300px}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:24px;opacity:.8}
+#toast{position:absolute;left:50%;top:17%;transform:translateX(-50%);background:#071827cc;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .25s}
+#start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(#07182799,#071827dd);z-index:5;color:white;padding:20px}
+.panel{width:min(560px,100%);background:#10283beF;border:1px solid #ffffff30;border-radius:22px;padding:28px;box-shadow:0 25px 90px #0008}
+.panel h1{font-size:clamp(28px,6vw,46px);margin:0 0 8px}.panel p{color:#d1e3ee;line-height:1.6}
+button{border:0;background:#61d394;color:#08251a;font-weight:800;padding:14px 22px;border-radius:12px;font-size:16px;cursor:pointer}
+#map{position:fixed;right:18px;bottom:18px;width:150px;height:150px;background:#071827bb;border:1px solid #ffffff66;border-radius:12px;pointer-events:none}
+#map canvas{width:100%;height:100%}
+@media(max-width:600px){#help{font-size:11px;max-width:235px}#stats{font-size:11px}#map{width:110px;height:110px}}
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="brand">🌍 WORLD LIFE 3D</div>
+  <div id="stats">JOY: <span id="location">Markaziy tekislik</span><br>VAQT: <span id="clock">08:00</span><br>HOLAT: <span id="weather">Ochiq havo</span></div>
+  <div id="cross">+</div>
+  <div id="help">W A S D — yurish<br>SPACE — sakrash<br>SHIFT — yugurish<br>Sichqoncha — atrofga qarash<br>E — yaqin joyni ko‘rish · ESC — pauza</div>
+  <div id="toast"></div>
+</div>
+<div id="map"><canvas id="mapCanvas" width="300" height="300"></canvas></div>
+<div id="start"><div class="panel">
+  <h1>WORLD LIFE <span style="color:#61d394">3D</span></h1>
+  <p>Haqiqiy hayotdan ilhomlangan keng 3D dunyoni kashf et. Shahar, qishloq, o‘rmon, tog‘lar, ko‘l va yo‘llar bo‘ylab erkin sayohat qil.</p>
+  <p><b>Boshqaruv:</b> WASD — yurish, sichqoncha — qarash, SPACE — sakrash, SHIFT — yugurish, E — joy haqida ma’lumot.</p>
+  <button id="play">DUNYOGA KIRISH</button>
+  <p style="font-size:12px;margin-bottom:0">Eng yaxshi tajriba uchun kompyuter va klaviaturadan foydalaning. 3D kutubxona internet orqali yuklanadi.</p>
+</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+'use strict';
+const $=id=>document.getElementById(id);
+if(!window.THREE){$('start').querySelector('p').textContent='Three.js yuklanmadi. Internet aloqasini tekshirib, sahifani yangilang.';return;}
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x9bcfea);
+scene.fog=new THREE.Fog(0x9bcfea,100,520);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,1200);
+camera.position.set(0,2,8);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputEncoding=THREE.sRGBEncoding;
+document.body.appendChild(renderer.domElement);
+
+const hemi=new THREE.HemisphereLight(0xcceaff,0x536044,1.05);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xfff0d2,1.25);sun.position.set(-100,150,80);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-180;sun.shadow.camera.right=180;sun.shadow.camera.top=180;sun.shadow.camera.bottom=-180;scene.add(sun);
+
+const mat=(color,roughness=1)=>new THREE.MeshStandardMaterial({color,roughness});
+const grass=mat(0x548d45), grass2=mat(0x659b4d), dirt=mat(0x8a704e), road=mat(0x333b42), line=mat(0xe8dfbd), water= new THREE.MeshStandardMaterial({color:0x318db7,roughness:.25,metalness:.1});
+const trunk=mat(0x63452d),leafMats=[mat(0x286b3a),mat(0x347d42),mat(0x477f3b)];
+const concrete=mat(0xb9b8ad),glass=new THREE.MeshStandardMaterial({color:0x78aabd,roughness:.25,metalness:.2}),roof=mat(0x794b39);
+const world=new THREE.Group();scene.add(world);
+function box(parent,x,y,z,sx,sy,sz,m){const o=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o;}
+function cylinder(parent,x,y,z,r1,r2,h,m,segments=8){const o=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,segments),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o;}
+function rand(seed){let t=seed>>>0;return()=>{t+=0x6D2B79F5;let x=t;x=Math.imul(x^x>>>15,x|1);x^=x+Math.imul(x^x>>>7,x|61);return((x^x>>>14)>>>0)/4294967296;};}
+const random=rand(81273);
+function heightAt(x,z){return Math.sin(x*.012)*2.3+Math.cos(z*.014)*2+Math.sin((x+z)*.009)*1.4;}
+function groundColor(x,z){const h=heightAt(x,z);return h>3?0x71865a:0x548d45;}
+const terrainGeo=new THREE.PlaneGeometry(1000,1000,160,160);terrainGeo.rotateX(-Math.PI/2);
+const pos=terrainGeo.attributes.position;
+for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i);pos.setY(i,heightAt(x,z));}
+terrainGeo.computeVertexNormals();
+const terrain=new THREE.Mesh(terrainGeo,new THREE.MeshStandardMaterial({color:0x719b5a,roughness:1,vertexColors:false}));
+terrain.receiveShadow=true;world.add(terrain);
+
+// Keng suv havzasi
+const lake=new THREE.Mesh(new THREE.CircleGeometry(58,64),water);lake.rotation.x=-Math.PI/2;lake.position.set(125,1.2,-95);lake.scale.set(1.35,.8,1);lake.receiveShadow=true;world.add(lake);
+// Qirg'oq yo'li va asosiy yo'llar
+function roadStrip(x,z,w,d,rot=0){const o=box(world,x,heightAt(x,z)+.15,z,w,.22,d,road);o.rotation.y=rot;return o;}
+roadStrip(0,0,13,900);roadStrip(0,0,900,13,Math.PI/2);
+for(let i=-430;i<=430;i+=24){box(world,0,heightAt(0,i)+.28,i, .35,.025,9,line);box(world,i,heightAt(i,0)+.28,0,9,.025,.35,line);}
+
+// Shahar markazi: bino va uylar
+function building(x,z,w,d,h,kind='city'){
+ const g=new THREE.Group();g.position.set(x,heightAt(x,z),z);world.add(g);
+ const body=kind==='house'?mat(0xd8c9a8):[mat(0xb8c2c8),mat(0x9baeb8),mat(0xd1d0c7)][Math.floor(random()*3)];
+ box(g,0,h/2,0,w,h,d,body);
+ if(kind==='house'){const r=box(g,0,h+1,0,w+1.5,2,d+1.5,roof);r.rotation.z=.0;box(g,0,1.2,d/2+.06,1.5,2.4,.15,mat(0x58402c));}
+ else{
+  box(g,0,h+.25,0,w+.4,.5,d+.4,concrete);
+  for(let yy=2.2;yy<h-1.2;yy+=3.1)for(let xx=-w/2+1.1;xx<w/2-.5;xx+=2.4){
+   box(g,xx,yy,d/2+.035,1.15,1.45,.08,glass);
+   box(g,xx,yy,-d/2-.035,1.15,1.45,.08,glass);
+  }
+ }
+ return g;
+}
+for(let x=-75;x<=75;x+=22)for(let z=-75;z<=75;z+=24){
+ if(Math.abs(x)<13||Math.abs(z)<13)continue;
+ building(x+(random()-.5)*5,z+(random()-.5)*5,10+random()*5,10+random()*5,kindHeight(),'city');
+}
+function kindHeight(){return 10+random()*34;}
+for(let x=-260;x<=260;x+=32)for(let z=-250;z<=250;z+=34){
+ if(Math.abs(x)<105&&Math.abs(z)<105)continue;
+ if(random()>.48)building(x+(random()-.5)*10,z+(random()-.5)*10,8+random()*5,8+random()*5,4+random()*3,'house');
+}
+// Daraxtlar
+function tree(x,z,scale=1){
+ const y=heightAt(x,z);const g=new THREE.Group();g.position.set(x,y,z);g.scale.setScalar(scale);world.add(g);
+ cylinder(g,0,2,0,.35,.5,4,trunk,7);
+ const lm=leafMats[Math.floor(random()*leafMats.length)];
+ const crown=new THREE.Mesh(new THREE.ConeGeometry(2.5,6,7),lm);crown.position.y=6; crown.castShadow=true;g.add(crown);
+ const crown2=new THREE.Mesh(new THREE.ConeGeometry(2,4.5,7),lm);crown2.position.y=8; crown2.castShadow=true;g.add(crown2);
+}
+for(let i=0;i<1250;i++){let x=(random()-.5)*900,z=(random()-.5)*900;
+ if(Math.abs(x)<115&&Math.abs(z)<115)continue;
+ if(Math.hypot((x-125)/1.35,z+95)<68)continue;
+ if(Math.abs(x)<10||Math.abs(z)<10)continue;
+ tree(x,z,.65+random()*.85);
+}
+// Tog'lar uzoq ufqda
+for(let i=0;i<34;i++){let a=i/34*Math.PI*2,dist=390+random()*65,x=Math.cos(a)*dist,z=Math.sin(a)*dist;
+ const m=new THREE.Mesh(new THREE.ConeGeometry(35+random()*35,70+random()*80,7),mat(0x687b78));m.position.set(x,28,z);m.castShadow=true;world.add(m);
+}
+// Ko'prik
+const bridge=box(world,125,4,-95,28,1.2,90,concrete);bridge.rotation.y=.2;
+// Yo‘l chiroqlari
+for(let i=-380;i<=380;i+=45){for(const side of [-9,9]){const x=side,z=i;cylinder(world,x,heightAt(x,z)+3,z,.12,.16,6,mat(0x42494c),8);box(world,x+1,heightAt(x,z)+6,z,2,.15,.3,mat(0xffe6a0));}}
+
+// Odamlar — sodda harakatlanuvchi NPC
+const people=[];
+function person(x,z,color){
+ const g=new THREE.Group();g.position.set(x,heightAt(x,z),z);world.add(g);
+ const shirt=mat(color),skin=mat(0xc99068),pants=mat(0x303c55);
+ cylinder(g,0,1.45,0,.34,.42,1.1,shirt,8);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.27,12,10),skin);head.position.y=2.2;g.add(head);
+ box(g,-.17,.45,0,.2,.9,.22,pants);box(g,.17,.45,0,.2,.9,.22,pants);
+ people.push({g,baseX:x,baseZ:z,phase:random()*6,speed:.25+random()*.35});
+}
+for(let i=0;i<24;i++)person((random()-.5)*110,(random()-.5)*110,[0x4775a8,0x9a5549,0x477e62,0x8d6a9e][i%4]);
+
+// Mashinalar
+const cars=[];
+function car(x,z,color){
+ const g=new THREE.Group();g.position.set(x,heightAt(x,z)+.3,z);world.add(g);
+ box(g,0,.65,0,2.2,.8,4,mat(color));box(g,0,1.25,-.15,1.65,.65,1.9,glass);
+ for(const wx of [-1,1])for(const wz of [-1.3,1.3]){const w=cylinder(g,wx,.35,wz,.38,.38,.22,mat(0x17191b),12);w.rotation.z=Math.PI/2;}
+ cars.push({g,x,z,phase:random()*6});
+}
+car(4,35,0xc43d35);car(-4,-48,0x326caa);car(35,4,0xd1b84c);
+
+// Player
+const player={x:0,z:18,y:0,vy:0,yaw:0,pitch:0,onGround:true};
+camera.position.set(0,2.1,18);
+let started=false,keys={},last=performance.now(),worldTime=8*60,toastTimer=0;
+function showToast(s){$('toast').textContent=s;$('toast').style.opacity=1;toastTimer=2.5;}
+function nearestName(){const x=player.x,z=player.z;if(Math.abs(x)<95&&Math.abs(z)<95)return 'Katta shahar';if(Math.hypot((x-125)/1.35,z+95)<80)return 'Ko‘l bo‘yi';if(Math.abs(x)>280||Math.abs(z)>280)return 'Tog‘li hudud';if(Math.abs(x)<250&&Math.abs(z)<250)return 'Shahar chekkasi';return 'Yashil vodiy';}
+function lock(){renderer.domElement.requestPointerLock?.();}
+$('play').addEventListener('click',()=>{started=true;$('start').style.display='none';lock();showToast('Xush kelibsiz! Dunyo sizniki.');});
+document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==renderer.domElement&&started){$('start').style.display='flex';$('play').textContent='DAVOM ETISH';}});
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement!==renderer.domElement)return;player.yaw-=e.movementX*.0022;player.pitch-=e.movementY*.0018;player.pitch=Math.max(-1.25,Math.min(1.25,player.pitch));});
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(['Space','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();
+ if(e.code==='KeyE'&&started){let near=people.some(p=>Math.hypot(p.g.position.x-player.x,p.g.position.z-player.z)<5);showToast(near?'Mahalliy aholi bilan salomlashing!':'Atrofni o‘rganing: shahar, ko‘l va o‘rmonlar sizni kutmoqda.');}
+ if(e.code==='KeyT'){worldTime=(worldTime+360)%1440;showToast('Vaqt o‘zgartirildi.');}
+});
+document.addEventListener('keyup',e=>keys[e.code]=false);
+$('play').addEventListener('contextmenu',e=>e.preventDefault());
+function drawMap(){const c=$('mapCanvas').getContext('2d');c.clearRect(0,0,300,300);c.fillStyle='#477b4a';c.fillRect(0,0,300,300);c.fillStyle='#318db7';c.beginPath();c.ellipse(224,115,45,35,0,0,Math.PI*2);c.fill();c.fillStyle='#4a4f54';c.fillRect(145,0,9,300);c.fillRect(0,145,300,9);c.fillStyle='#aeb9b7';for(let x=80;x<220;x+=25)for(let y=75;y<220;y+=28)c.fillRect(x,y,12,13);c.fillStyle='#fff';c.beginPath();c.arc(150+player.x*.22,150+player.z*.22,5,0,Math.PI*2);c.fill();}
+function animate(now){
+ requestAnimationFrame(animate);const dt=Math.min((now-last)/1000,.04);last=now;
+ if(started&&document.pointerLockElement===renderer.domElement){
+  const forward=new THREE.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw));
+  const right=new THREE.Vector3(Math.cos(player.yaw),0,-Math.sin(player.yaw));
+  let move=new THREE.Vector3();if(keys.KeyW||keys.ArrowUp)move.add(forward);if(keys.KeyS||keys.ArrowDown)move.sub(forward);if(keys.KeyD||keys.ArrowRight)move.add(right);if(keys.KeyA||keys.ArrowLeft)move.sub(right);
+  if(move.lengthSq()>0){move.normalize().multiplyScalar((keys.ShiftLeft?18:9)*dt);player.x+=move.x;player.z+=move.z;}
+  if(keys.Space&&player.onGround){player.vy=8;player.onGround=false;}
+  player.vy-=20*dt;player.y+=player.vy*dt;if(player.y<0){player.y=0;player.vy=0;player.onGround=true;}
+  player.x=Math.max(-480,Math.min(480,player.x));player.z=Math.max(-480,Math.min(480,player.z));
+  worldTime=(worldTime+dt*2.1)%1440;
+ }
+ const h=heightAt(player.x,player.z);camera.position.set(player.x,h+2.0+player.y,player.z);
+ camera.rotation.order='YXZ';camera.rotation.y=player.yaw;camera.rotation.x=player.pitch;
+ const hour=worldTime/60,day=Math.max(0,Math.sin((hour-6)/12*Math.PI));
+ sun.intensity=.12+day*1.35;hemi.intensity=.25+day*.9;
+ const sky=new THREE.Color().setHSL(.56,.45,.12+day*.48);scene.background=sky;scene.fog.color.copy(sky);
+ sun.position.set(-100+Math.cos(hour/24*Math.PI*2)*90,80+day*100,80);
+ people.forEach(p=>{p.phase+=dt*p.speed;p.g.position.x=p.baseX+Math.sin(p.phase)*2.5;p.g.position.z=p.baseZ+Math.cos(p.phase*.7)*2.5;p.g.position.y=heightAt(p.g.position.x,p.g.position.z);p.g.rotation.y=Math.sin(p.phase)*.6;});
+ cars.forEach(c=>{c.g.position.y=heightAt(c.x,c.z)+.3;});
+ $('location').textContent=nearestName();$('clock').textContent=String(Math.floor(hour)).padStart(2,'0')+':'+String(Math.floor((worldTime%60))).padStart(2,'0');
+ $('weather').textContent=day<.15?'Tun / kechki payt':'Ochiq havo';
+ if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').style.opacity=0;}
+ drawMap();renderer.render(scene,camera);
+}
+requestAnimationFrame(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+})();
+</script>
+</body>
+</html>'''
+path = Path("/mnt/data/world_life_3d.html")
+path.write_text(html, encoding="utf-8")
+print(f"Created: {path} ({path.stat().st_size} bytes)")
+from pathlib import Path
+
+p = Path("/mnt/data/world_life_3d.html")
+html = p.read_text(encoding="utf-8")
+
+html = html.replace(
+'''#stats{position:absolute;top:16px;right:18px;text-align:right;font-size:13px;line-height:1.7;background:#07182788;padding:10px 14px;border:1px solid #ffffff44;border-radius:12px}''',
+'''#stats{position:absolute;top:16px;right:18px;text-align:right;font-size:13px;line-height:1.7;background:#07182788;padding:10px 14px;border:1px solid #ffffff44;border-radius:12px}
+#gamePanel{position:absolute;top:112px;left:18px;background:#071827bb;border:1px solid #ffffff44;border-radius:12px;padding:10px 13px;font-size:13px;line-height:1.65;max-width:270px}
+#mission{color:#a9f3c7;font-weight:700}
+#carHint{color:#ffe49b}''')
+html = html.replace(
+'''  <div id="stats">JOY: <span id="location">Markaziy tekislik</span><br>VAQT: <span id="clock">08:00</span><br>HOLAT: <span id="weather">Ochiq havo</span></div>''',
+'''  <div id="stats">JOY: <span id="location">Markaziy tekislik</span><br>VAQT: <span id="clock">08:00</span><br>HOLAT: <span id="weather">Ochiq havo</span><br>💵 PUL: $<span id="money">0</span></div>
+  <div id="gamePanel">🎮 <b>OPEN WORLD SANDBOX</b><br><span id="mission">Vazifa: 5 ta tanga yig‘ing</span><br>🪙 Tanga: <span id="coinCount">0</span>/5<br><span id="carHint">E — mashinaga o‘tirish / tushish</span></div>''')
+html = html.replace(
+'''  <div id="help">W A S D — yurish<br>SPACE — sakrash<br>SHIFT — yugurish<br>Sichqoncha — atrofga qarash<br>E — yaqin joyni ko‘rish · ESC — pauza</div>''',
+'''  <div id="help">W A S D — yurish / mashina boshqarish<br>SPACE — sakrash<br>SHIFT — yugurish<br>Sichqoncha — atrofga qarash<br>E — mashinaga o‘tirish / tushish, NPC bilan suhbat<br>ESC — pauza</div>''')
+html = html.replace(
+'''  <p><b>Boshqaruv:</b> WASD — yurish, sichqoncha — qarash, SPACE — sakrash, SHIFT — yugurish, E — joy haqida ma’lumot.</p>''',
+'''  <p><b>Sandbox rejimi:</b> katta shaharni erkin aylan, mashinalarni hayda, odamlar bilan suhbatlash, tangalar yig‘ va kichik vazifalarni bajар.</p>
+  <p><b>Boshqaruv:</b> WASD — yurish/haydash, sichqoncha — qarash, SPACE — sakrash, SHIFT — yugurish, E — mashinaga kirish/chiqish.</p>''')
+
+# Add game-state and collectibles after car creation.
+needle = '''car(4,35,0xc43d35);car(-4,-48,0x326caa);car(35,4,0xd1b84c);
+
+// Player'''
+replacement = '''car(4,35,0xc43d35);car(-4,-48,0x326caa);car(35,4,0xd1b84c);
+
+// Sandbox topshiriqlari va yig‘iladigan tangalar
+let money=0, coinsFound=0, drivingCar=null, carSpeed=0;
+const coins=[];
+const coinMat=new THREE.MeshStandardMaterial({color:0xffd447,metalness:.65,roughness:.25,emissive:0x6b4200});
+for(let i=0;i<18;i++){
+ const a=random()*Math.PI*2, r=28+random()*125;
+ const x=Math.cos(a)*r, z=Math.sin(a)*r;
+ if(Math.abs(x)<12||Math.abs(z)<12)continue;
+ const coin=new THREE.Mesh(new THREE.TorusGeometry(.65,.18,8,16),coinMat);
+ coin.position.set(x,heightAt(x,z)+1.25,z);coin.rotation.x=Math.PI/2;
+ coin.castShadow=true;world.add(coin);coins.push(coin);
+}
+
+// Player'''
+if needle not in html:
+    raise RuntimeError("Car insertion point not found")
+html = html.replace(needle, replacement)
+
+# Replace the interaction key with vehicle entry/exit and NPC interaction.
+old = ''' if(e.code==='KeyE'&&started){let near=people.some(p=>Math.hypot(p.g.position.x-player.x,p.g.position.z-player.z)<5);showToast(near?'Mahalliy aholi bilan salomlashing!':'Atrofni o‘rganing: shahar, ko‘l va o‘rmonlar sizni kutmoqda.');}'''
+new = ''' if(e.code==='KeyE'&&started){
+  if(drivingCar){
+   player.x=drivingCar.g.position.x+3;player.z=drivingCar.g.position.z+2;
+   drivingCar=null;carSpeed=0;showToast('Mashinadan tushdingiz.');
+  } else {
+   const nearbyCar=cars.find(c=>Math.hypot(c.g.position.x-player.x,c.g.position.z-player.z)<6);
+   if(nearbyCar){drivingCar=nearbyCar;carSpeed=0;showToast('Mashinaga o‘tirdingiz! WASD bilan haydang.');}
+   else {
+    const near=people.some(p=>Math.hypot(p.g.position.x-player.x,p.g.position.z-player.z)<5);
+    showToast(near?'Salom! Shaharni o‘rganing va tangalarni yig‘ing.':'Yaqin atrofda mashina yo‘q. Sariq tangalarni qidiring.');
+   }
+  }
+ }'''
+if old not in html:
+    raise RuntimeError("E key handler not found")
+html = html.replace(old, new)
+
+# Replace player movement section with car controls as well.
+old_move = '''  const forward=new THREE.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw));
+  const right=new THREE.Vector3(Math.cos(player.yaw),0,-Math.sin(player.yaw));
+  let move=new THREE.Vector3();if(keys.KeyW||keys.ArrowUp)move.add(forward);if(keys.KeyS||keys.ArrowDown)move.sub(forward);if(keys.KeyD||keys.ArrowRight)move.add(right);if(keys.KeyA||keys.ArrowLeft)move.sub(right);
+  if(move.lengthSq()>0){move.normalize().multiplyScalar((keys.ShiftLeft?18:9)*dt);player.x+=move.x;player.z+=move.z;}
+  if(keys.Space&&player.onGround){player.vy=8;player.onGround=false;}
+  player.vy-=20*dt;player.y+=player.vy*dt;if(player.y<0){player.y=0;player.vy=0;player.onGround=true;}
+  player.x=Math.max(-480,Math.min(480,player.x));player.z=Math.max(-480,Math.min(480,player.z));'''
+new_move = '''  const forward=new THREE.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw));
+  const right=new THREE.Vector3(Math.cos(player.yaw),0,-Math.sin(player.yaw));
+  if(drivingCar){
+   if(keys.KeyA||keys.ArrowLeft)drivingCar.g.rotation.y+=2.0*dt;
+   if(keys.KeyD||keys.ArrowRight)drivingCar.g.rotation.y-=2.0*dt;
+   if(keys.KeyW||keys.ArrowUp)carSpeed=Math.min(carSpeed+22*dt,32);
+   else if(keys.KeyS||keys.ArrowDown)carSpeed=Math.max(carSpeed-28*dt,-10);
+   else carSpeed*=Math.pow(.94,dt*60);
+   drivingCar.g.position.x-=Math.sin(drivingCar.g.rotation.y)*carSpeed*dt;
+   drivingCar.g.position.z-=Math.cos(drivingCar.g.rotation.y)*carSpeed*dt;
+   drivingCar.x=drivingCar.g.position.x;drivingCar.z=drivingCar.g.position.z;
+   player.x=drivingCar.x;player.z=drivingCar.z;player.yaw=drivingCar.g.rotation.y;
+  } else {
+   let move=new THREE.Vector3();if(keys.KeyW||keys.ArrowUp)move.add(forward);if(keys.KeyS||keys.ArrowDown)move.sub(forward);if(keys.KeyD||keys.ArrowRight)move.add(right);if(keys.KeyA||keys.ArrowLeft)move.sub(right);
+   if(move.lengthSq()>0){movefrom pathlib import Path
+p = Path("/mnt/data/world_life_3d.html")
+print("exists:", p.exists())
+if p.exists():
+    print("size:", p.stat().st_size)
+    print(p.read_text(encoding="utf-8")[:500])
+
+
